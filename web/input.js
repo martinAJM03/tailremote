@@ -21,6 +21,49 @@ const clamp = (n) => Math.max(0, Math.min(1, n));
 export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, onBeforePaste, onRemoteClipboardAction }) {
   const rawTransmit = send;
   let wireButtons = 0;
+  let hostCursorLocked = false;
+  let pointerLockActive = false;
+  const pointerLockDoc = typeof document !== 'undefined' ? document : null;
+  const isPointerLocked = () => Boolean(pointerLockDoc && pointerLockDoc.pointerLockElement === stage);
+  function requestHostPointerLock() {
+    if (!hostCursorLocked || touchViewer || isPointerLocked()) return;
+    if (typeof stage.requestPointerLock !== 'function') return;
+    try {
+      const result = stage.requestPointerLock();
+      if (result?.catch) result.catch(() => {});
+    } catch {}
+  }
+  function releaseHostPointerLock() {
+    if (isPointerLocked() && typeof pointerLockDoc?.exitPointerLock === 'function') {
+      try { pointerLockDoc.exitPointerLock(); } catch {}
+    }
+  }
+  function onPointerLockChange() {
+    const active = isPointerLocked();
+    if (active === pointerLockActive) return;
+    pointerLockActive = active;
+    if (active) stage.classList?.add?.('pointer-locked');
+    else stage.classList?.remove?.('pointer-locked');
+  }
+  pointerLockDoc?.addEventListener?.('pointerlockchange', onPointerLockChange);
+  pointerLockDoc?.addEventListener?.('pointerlockerror', () => {
+    pointerLockActive = false;
+  });
+  stage.addEventListener('pointerdown', () => {
+    if (hostCursorLocked) requestHostPointerLock();
+  });
+  function setCursorLocked(locked) {
+    const next = Boolean(locked);
+    if (next === hostCursorLocked) return;
+    hostCursorLocked = next;
+    if (next) stage.classList?.add?.('cursor-locked');
+    else stage.classList?.remove?.('cursor-locked');
+    if (next) {
+      if (!touchViewer) requestHostPointerLock();
+    } else {
+      releaseHostPointerLock();
+    }
+  }
   function transmit(event) {
     const ok = rawTransmit(event);
     if (event?.type === 'pointer') {
@@ -52,7 +95,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     tail.finally(() => { if (pendingInput === tail) pendingInput = null; });
   }
   send = (event) => {
-    if (pendingInput && event.type === 'pointer' && event.action === 'move') {
+    if (pendingInput && event.type === 'pointer' && event.action === 'move' && !event.relative) {
       if (
         queuedMove &&
         queuedMove.event.buttons === event.buttons &&
@@ -267,7 +310,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       y = (clientY - frame.top) / Math.max(1, frame.height - 1);
     return { x: clamp(x), y: clamp(y) };
   }
-  function pointer(action, button, flags = 0, detail = 0) {
+  function pointer(action, button, flags = 0, detail = 0, relative = null) {
     if (action === 'down') {
       const now = performance.now();
       const frame = zoom.frame;
@@ -294,6 +337,11 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       clickCount: detail || lastClick.count || 1,
       modifiers: flags,
     };
+    if (relative) {
+      event.relative = true;
+      event.dx = relative.dx;
+      event.dy = relative.dy;
+    }
     send(event);
     renderCursor();
   }
@@ -301,7 +349,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   // Mouse events supply the OS multi-click count. Keep a drag active across the video edges.
   stage.addEventListener('mousedown', (event) => {
     if (event.button === 3 || event.button === 4) event.preventDefault();
-    const p = pointAt(event.clientX, event.clientY);
+    if (hostCursorLocked) requestHostPointerLock();
+    const p = isPointerLocked() ? state.pos : pointAt(event.clientX, event.clientY);
     if (!p || !buttonBits[event.button]) return;
     event.preventDefault();
     stage.focus({ preventScroll: true });
@@ -310,6 +359,16 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   });
   window.addEventListener('mousemove', (event) => {
     updateHudAvoidance(event.clientX, event.clientY);
+    if (isPointerLocked() && hostCursorLocked) {
+      const frame = zoom.frame;
+      if (!frame) return;
+      const dx = (Number(event.movementX) || 0) / Math.max(1, frame.width);
+      const dy = (Number(event.movementY) || 0) / Math.max(1, frame.height);
+      if (!dx && !dy) return;
+      state.pos = { x: clamp(state.pos.x + dx), y: clamp(state.pos.y + dy) };
+      pointer('move', 0, modifiers(event), 0, { dx, dy });
+      return;
+    }
     if (!state.buttons && !stage.contains(event.target)) return;
     const p = pointAt(event.clientX, event.clientY, Boolean(state.buttons));
     if (!p) return;
@@ -326,7 +385,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       return;
     }
     event.preventDefault();
-    state.pos = pointAt(event.clientX, event.clientY, true) || state.pos;
+    if (!isPointerLocked()) state.pos = pointAt(event.clientX, event.clientY, true) || state.pos;
     pointer('up', event.button, modifiers(event), event.detail);
   });
   stage.addEventListener('auxclick', (event) => {
@@ -581,6 +640,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   });
 
   function releaseAll(emitWire = true) {
+    if (pointerLockActive !== isPointerLocked()) onPointerLockChange();
     cancelPending?.();
     rawTransmit.cancelPending?.();
     cancelSoftKeyboard();
@@ -665,6 +725,9 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     set onModifiersChange(fn) {
       onModifiersChange = fn;
     },
+    setCursorLocked,
+    isCursorLocked: () => hostCursorLocked,
+    isPointerLocked: () => pointerLockActive || isPointerLocked(),
     showCursor() {
       if (zoom.frame) {
         moveTrackpad(0, 0);

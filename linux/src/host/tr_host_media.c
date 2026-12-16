@@ -1,6 +1,7 @@
 #include "tr_host_internal.h"
 #include "transfer_pacer.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -198,12 +199,19 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
     const char *type = tr_jv_str(tr_jv_get(root, "type"), "");
     if (strcmp(type, "pointer") == 0 && in) {
         const char *action = tr_jv_str(tr_jv_get(root, "action"), "");
-        double x = tr_jv_num(tr_jv_get(root, "x"), 0.5);
-        double y = tr_jv_num(tr_jv_get(root, "y"), 0.5);
-        uint32_t btn = (uint32_t)tr_jv_i64(tr_jv_get(root, "button"), 0);
-        tr_input_mouse_move(in, x, y);
-        if (strcmp(action, "down") == 0) tr_input_mouse_button(in, btn, true);
-        else if (strcmp(action, "up") == 0) tr_input_mouse_button(in, btn, false);
+        const tr_jv_t *jrelative = tr_jv_get(root, "relative");
+        if (tr_jv_is_bool(jrelative) && tr_jv_bool(jrelative, false) && strcmp(action, "move") == 0) {
+            double dx = tr_jv_num(tr_jv_get(root, "dx"), 0.0) * 1920.0;
+            double dy = tr_jv_num(tr_jv_get(root, "dy"), 0.0) * 1080.0;
+            tr_input_mouse_move_relative(in, dx, dy);
+        } else {
+            double x = tr_jv_num(tr_jv_get(root, "x"), 0.5);
+            double y = tr_jv_num(tr_jv_get(root, "y"), 0.5);
+            uint32_t btn = (uint32_t)tr_jv_i64(tr_jv_get(root, "button"), 0);
+            tr_input_mouse_move(in, x, y);
+            if (strcmp(action, "down") == 0) tr_input_mouse_button(in, btn, true);
+            else if (strcmp(action, "up") == 0) tr_input_mouse_button(in, btn, false);
+        }
     } else if (strcmp(type, "wheel") == 0 && in) {
         const tr_jv_t *jx = tr_jv_get(root, "x");
         const tr_jv_t *jy = tr_jv_get(root, "y");
@@ -228,7 +236,7 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
     tr_session_t *s = (tr_session_t *)userdata;
     if (!s || !data || len == 0) return;
 
-    /* Binary input frames from web/input-sender.js (opcodes 0x01..0x06) */
+    /* Binary input frames from web/input-sender.js (opcodes 0x01..0x07) */
     uint8_t op = data[0];
     tr_input_t *in = s->input ? s->input : (s->host ? s->host->input : NULL);
 
@@ -265,6 +273,19 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
         float dx = read_le_f32(data + 7);
         float dy = read_le_f32(data + 11);
         tr_input_mouse_wheel(in, (double)dx, (double)dy);
+        return;
+    }
+    if (op == 0x07 && len == 14 && in) {
+        /* BIN_MOUSE_MOVE_REL: [0]=7, [1]=mods, [2..5]=f32 dx, [6..9]=f32 dy, [10..13]=u32 seq */
+        float dx = read_le_f32(data + 2);
+        float dy = read_le_f32(data + 6);
+        if (!isfinite(dx) || !isfinite(dy)) return;
+        uint32_t seq = read_le32(data + 10);
+        if (seq != 0 && s->last_pointer_seq != 0 && (int32_t)(seq - s->last_pointer_seq) <= 0) {
+            return;
+        }
+        s->last_pointer_seq = seq;
+        tr_input_mouse_move_relative(in, (double)dx * 1920.0, (double)dy * 1080.0);
         return;
     }
     if ((op == 0x05 || op == 0x06) && len >= 5 && in) {

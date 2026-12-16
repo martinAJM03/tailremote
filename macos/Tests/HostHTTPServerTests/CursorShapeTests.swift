@@ -44,7 +44,9 @@ final class CursorShapeTests: XCTestCase {
         _ = NSApplication.shared
         let shape = MediaEngine.currentCursorShape()
         XCTAssertFalse(shape.isEmpty)
-        if let current = NSCursor.currentSystem {
+        if MediaEngine.currentCursorHidden() {
+            XCTAssertEqual(shape, "none")
+        } else if let current = NSCursor.currentSystem {
             XCTAssertEqual(shape, MediaEngine.cursorShape(for: current))
         }
     }

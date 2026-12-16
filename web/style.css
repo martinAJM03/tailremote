@@ -1611,6 +1611,17 @@ dialog select:hover {
 #stage.cursor-embedded #touchCursor {
   display: none;
 }
+#stage.cursor-hidden,
+#stage.cursor-hidden *,
+#stage.cursor-locked,
+#stage.cursor-locked * {
+  cursor: none !important;
+}
+#stage.cursor-hidden #touchCursor,
+#stage.cursor-locked #touchCursor,
+#touchCursor.cursor-hidden {
+  display: none;
+}
 #stage.cursor-baked:not(.drag-active),
 #stage.cursor-baked:not(.drag-active) * {
   cursor: none !important;

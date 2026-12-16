@@ -143,7 +143,7 @@ final class BinaryInputTests: XCTestCase {
         XCTAssertNil(BinaryInputFrame.decode(Data("video-ready".utf8)))
         // Unknown tags
         XCTAssertNil(BinaryInputFrame.decode(Data([0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0])))
-        XCTAssertNil(BinaryInputFrame.decode(Data([0x07, 0, 0, 0, 0, 0, 0, 0, 0, 0])))
+        XCTAssertNil(BinaryInputFrame.decode(Data([0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0])))
         // Truncated / oversized fixed frames
         XCTAssertNil(BinaryInputFrame.decode(Data([0x01, 0, 0, 0, 0, 0, 0, 0, 0])))
         XCTAssertNil(BinaryInputFrame.decode(Data([0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])))
@@ -580,9 +580,9 @@ final class BinaryInputTests: XCTestCase {
         // Unknown / invalid opcodes return nil from legacy conversion and emit payloadB64 only
         var unusedState = PrivilegedInputClient.LegacySessionState()
         XCTAssertNil(PrivilegedInputClient.binaryFrameToLegacyJSON(Data(), state: &unusedState))
-        XCTAssertNil(PrivilegedInputClient.binaryFrameToLegacyJSON(Data([0x07, 0, 0, 0, 0]), state: &unusedState))
+        XCTAssertNil(PrivilegedInputClient.binaryFrameToLegacyJSON(Data([0x08, 0, 0, 0, 0]), state: &unusedState))
         XCTAssertNil(PrivilegedInputClient.binaryFrameToLegacyJSON(Data([0x01, 0, 0]), state: &unusedState))
-        let unknownFrame = Data([0x07, 0x01, 0x02])
+        let unknownFrame = Data([0x08, 0x01, 0x02])
         let fallbackLine = try XCTUnwrap(PrivilegedInputClient.buildForwardLine(
             sessionID: "s1",
             display: 1,

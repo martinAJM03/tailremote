@@ -61,6 +61,7 @@ public:
     int width() const { return width_; }
     int height() const { return height_; }
     bool cursorEmbedded() const { return cursorEmbedded_; }
+    bool cursorLocked() const { return cursorLocked_; }
     const char* cursorShape() const { return cursorShape_; }
     const char* captureMode() const;
     const char* colorConvertMode() const { return colorConvertMode_; }
@@ -127,6 +128,7 @@ private:
     bool received_ = false;
     bool lastShowCursor_ = false;
     bool cursorEmbedded_ = false;
+    bool cursorLocked_ = false;
     const char* cursorShape_ = "default";
     const char* colorConvertMode_ = "unknown";
     std::unique_ptr<GraphicsCapture> graphics_;

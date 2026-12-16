@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 
 extension MediaEngine {
@@ -241,8 +242,51 @@ extension MediaEngine {
         return knownCursorShapes[fingerprint] ?? "default"
     }
 
+    private static let cgCursorIsVisibleSymbol: (@convention(c) () -> Bool)? = {
+        guard let handle = dlopen(nil, RTLD_NOW),
+              let symbol = dlsym(handle, "CGCursorIsVisible") else { return nil }
+        return unsafeBitCast(symbol, to: (@convention(c) () -> Bool).self)
+    }()
+
+    static func currentCursorHidden() -> Bool {
+        if let isVisible = cgCursorIsVisibleSymbol, !isVisible() {
+            return true
+        }
+        if let current = NSCursor.currentSystem,
+           current.image.size.width <= 1 || current.image.size.height <= 1 {
+            return true
+        }
+        return false
+    }
+
     static func currentCursorShape() -> String {
+        if currentCursorHidden() { return "none" }
         guard let current = NSCursor.currentSystem else { return "default" }
         return cursorShape(for: current)
+    }
+
+    static func currentCursorLocked(displayID: CGDirectDisplayID) -> Bool {
+        guard currentCursorHidden() else { return false }
+        guard let app = NSWorkspace.shared.frontmostApplication else { return false }
+        let frontPID = app.processIdentifier
+        let displayBounds = CGDisplayBounds(displayID)
+        guard !displayBounds.isEmpty,
+              let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return false }
+        for info in infos {
+            guard let owner = info[kCGWindowOwnerPID as String] as? NSNumber,
+                  owner.int32Value == frontPID,
+                  let layer = info[kCGWindowLayer as String] as? NSNumber,
+                  layer.intValue == 0,
+                  let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let windowBounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else { continue }
+            if windowBounds.minX <= displayBounds.minX + 2,
+               windowBounds.minY <= displayBounds.minY + 2,
+               windowBounds.maxX >= displayBounds.maxX - 2,
+               windowBounds.maxY >= displayBounds.maxY - 2 {
+                return true
+            }
+        }
+        return false
     }
 }

@@ -3,6 +3,7 @@ import Carbon
 
 enum BinaryInputFrame: Equatable {
     case mouseMove(modifiers: UInt8, x: UInt16, y: UInt16, seq: UInt32)
+    case mouseMoveRelative(modifiers: UInt8, dx: Float, dy: Float, seq: UInt32)
     case mouseButton(down: Bool, modifiers: UInt8, button: UInt8, x: UInt16, y: UInt16, seq: UInt32)
     case wheel(modifiers: UInt8, isPixel: Bool, hasCoords: Bool, x: UInt16, y: UInt16, dx: Float, dy: Float)
     case key(down: Bool, modifiers: UInt8, isRepeat: Bool, code: String)
@@ -61,6 +62,25 @@ enum BinaryInputFrame: Equatable {
                     dx: dx,
                     dy: dy
                 )
+            case 0x07:
+                guard count == 14 else { return nil }
+                let mods = base[1]
+                let dxBits = UInt32(base[2])
+                    | (UInt32(base[3]) << 8)
+                    | (UInt32(base[4]) << 16)
+                    | (UInt32(base[5]) << 24)
+                let dyBits = UInt32(base[6])
+                    | (UInt32(base[7]) << 8)
+                    | (UInt32(base[8]) << 16)
+                    | (UInt32(base[9]) << 24)
+                let seq = UInt32(base[10])
+                    | (UInt32(base[11]) << 8)
+                    | (UInt32(base[12]) << 16)
+                    | (UInt32(base[13]) << 24)
+                let dx = Float(bitPattern: dxBits)
+                let dy = Float(bitPattern: dyBits)
+                guard dx.isFinite, dy.isFinite else { return nil }
+                return .mouseMoveRelative(modifiers: mods, dx: dx, dy: dy, seq: seq)
             case 0x05, 0x06:
                 guard count >= 4 else { return nil }
                 let mods = base[1]
@@ -89,6 +109,7 @@ final class PlatformInputSession: NSObject {
     private var lastPointerSeq: UInt32 = 0
     private var hasPointerSeq = false
     private var lastPointerLocation: CGPoint?
+    private var relativePointerActive = false
     private var lastClickButton: UInt8 = 0xFF
     private var lastClickTime: TimeInterval = 0
     private var lastClickPoint: CGPoint = .zero
@@ -169,8 +190,8 @@ final class PlatformInputSession: NSObject {
         case "pointer":
             guard let nx = message["x"] as? Double,
                   let ny = message["y"] as? Double,
-                  let point = point(normalizedX: nx, normalizedY: ny),
                   let action = message["action"] as? String else { return }
+            let isRelative = action == "move" && (message["relative"] as? Bool == true)
             let buttons = message["buttons"] as? Int ?? 0
             let seq = (message["seq"] as? Int).flatMap { $0 > 0 ? UInt32(truncatingIfNeeded: $0) : nil } ?? 0
             if seq != 0 {
@@ -180,7 +201,6 @@ final class PlatformInputSession: NSObject {
                     hasPointerSeq = true
                 }
             }
-            let previousLocation = lastPointerLocation
             let buttonNumber: Int64
             let type: CGEventType
             if action == "move" {
@@ -203,7 +223,21 @@ final class PlatformInputSession: NSObject {
             let eventPoint: CGPoint
             let deltaX: Int64
             let deltaY: Int64
-            if type == .mouseMoved {
+            if isRelative {
+                guard let dx = message["dx"] as? Double, dx.isFinite,
+                      let dy = message["dy"] as? Double, dy.isFinite else { return }
+                relativePointerActive = true
+                let base = lastPointerLocation ?? CGEvent(source: nil)?.location
+                    ?? CGPoint(x: bounds.midX, y: bounds.midY)
+                let dxPx = (dx * Double(bounds.width)).rounded()
+                let dyPx = (dy * Double(bounds.height)).rounded()
+                eventPoint = clamped(CGPoint(x: base.x + CGFloat(dxPx), y: base.y + CGFloat(dyPx)))
+                deltaX = Int64(dxPx)
+                deltaY = Int64(dyPx)
+            } else if action == "move" {
+                relativePointerActive = false
+                guard let point = point(normalizedX: nx, normalizedY: ny) else { return }
+                let previousLocation = lastPointerLocation
                 let resolved = Self.resolvePointerMove(
                     point: point,
                     normalizedX: nx,
@@ -215,6 +249,13 @@ final class PlatformInputSession: NSObject {
                 deltaX = resolved.deltaX
                 deltaY = resolved.deltaY
             } else {
+                let pointToUse: CGPoint?
+                if relativePointerActive, let last = lastPointerLocation {
+                    pointToUse = last
+                } else {
+                    pointToUse = point(normalizedX: nx, normalizedY: ny)
+                }
+                guard let point = pointToUse else { return }
                 eventPoint = point
                 deltaX = 0
                 deltaY = 0
@@ -292,12 +333,29 @@ final class PlatformInputSession: NSObject {
 
     private func handleBinary(_ frame: BinaryInputFrame) {
         switch frame {
+        case .mouseMoveRelative(let mods, let dxNorm, let dyNorm, let seq):
+            if seq != 0 {
+                if hasPointerSeq && Int32(bitPattern: seq &- lastPointerSeq) <= 0 { return }
+                lastPointerSeq = seq
+                hasPointerSeq = true
+            }
+            relativePointerActive = true
+            let base = lastPointerLocation ?? CGEvent(source: nil)?.location
+                ?? CGPoint(x: bounds.midX, y: bounds.midY)
+            let deltaX = Int64((Double(dxNorm) * Double(bounds.width)).rounded())
+            let deltaY = Int64((Double(dyNorm) * Double(bounds.height)).rounded())
+            let nextPoint = clamped(CGPoint(x: base.x + CGFloat(deltaX), y: base.y + CGFloat(deltaY)))
+            lastPointerLocation = nextPoint
+            guard let event = makeRelativeMoveEvent(modifiers: Int(mods), deltas: (deltaX, deltaY)) else { return }
+            postEvent(event)
+
         case .mouseMove(let mods, let xRaw, let yRaw, let seq):
             if seq != 0 {
                 if hasPointerSeq && Int32(bitPattern: seq &- lastPointerSeq) <= 0 { return }
                 lastPointerSeq = seq
                 hasPointerSeq = true
             }
+            relativePointerActive = false
             let nx = Double(xRaw) / 65535.0
             let ny = Double(yRaw) / 65535.0
             guard let point = point(normalizedX: nx, normalizedY: ny) else { return }
@@ -347,7 +405,13 @@ final class PlatformInputSession: NSObject {
             }
             let nx = Double(xRaw) / 65535.0
             let ny = Double(yRaw) / 65535.0
-            guard let point = point(normalizedX: nx, normalizedY: ny) else { return }
+            let resolvedPoint: CGPoint?
+            if relativePointerActive, let last = lastPointerLocation {
+                resolvedPoint = last
+            } else {
+                resolvedPoint = point(normalizedX: nx, normalizedY: ny)
+            }
+            guard let point = resolvedPoint else { return }
             lastPointerLocation = point
             guard let buttonNumber = Self.cgButtonNumber(for: Int(buttonCode)) else { return }
             let type: CGEventType = buttonNumber == 0 ? (down ? .leftMouseDown : .leftMouseUp)
@@ -396,6 +460,34 @@ final class PlatformInputSession: NSObject {
         case .key(let down, let mods, let isRepeat, let code):
             postKey(code: code, down: down, modifiers: Int(mods), isRepeat: isRepeat)
         }
+    }
+
+    private func clamped(_ point: CGPoint) -> CGPoint {
+        guard !bounds.isEmpty else { return point }
+        return CGPoint(
+            x: min(max(point.x, bounds.minX), bounds.maxX - 1),
+            y: min(max(point.y, bounds.minY), bounds.maxY - 1)
+        )
+    }
+
+    private func makeRelativeMoveEvent(modifiers: Int, deltas: (Int64, Int64)) -> CGEvent? {
+        let location = lastPointerLocation ?? CGEvent(source: nil)?.location
+            ?? CGPoint(x: bounds.midX, y: bounds.midY)
+        let buttonNumber: Int64
+        let type: CGEventType
+        if buttonsDown.contains(0) { (buttonNumber, type) = (0, .leftMouseDragged) }
+        else if buttonsDown.contains(1) { (buttonNumber, type) = (1, .rightMouseDragged) }
+        else if let other = buttonsDown.first(where: { $0 >= 2 }) { (buttonNumber, type) = (other, .otherMouseDragged) }
+        else { (buttonNumber, type) = (0, .mouseMoved) }
+        guard let event = Self.makeMouseEvent(
+            type: type,
+            point: location,
+            cgButtonNumber: buttonNumber,
+            deltaX: deltas.0,
+            deltaY: deltas.1
+        ) else { return nil }
+        event.flags = flags(fromBits: modifiers)
+        return event
     }
 
     private static func cgButtonNumber(for domButton: Int) -> Int64? {

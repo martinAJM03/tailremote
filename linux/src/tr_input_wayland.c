@@ -570,6 +570,34 @@ void tr_input_mouse_move(tr_input_t *in, double norm_x, double norm_y) {
     pthread_mutex_unlock(&in->lock);
 }
 
+void tr_input_mouse_move_relative(tr_input_t *in, double dx, double dy) {
+    if (!in) {
+        return;
+    }
+    if (!isfinite(dx)) dx = 0.0;
+    if (!isfinite(dy)) dy = 0.0;
+    if (dx == 0.0 && dy == 0.0) {
+        return;
+    }
+    if (dx < -4000.0) dx = -4000.0;
+    if (dx >  4000.0) dx =  4000.0;
+    if (dy < -4000.0) dy = -4000.0;
+    if (dy >  4000.0) dy =  4000.0;
+
+    pthread_mutex_lock(&in->lock);
+    tr_input_sync_events_locked(in, false, false);
+    if (in->vptr && in->display) {
+        zwlr_virtual_pointer_v1_motion(
+            in->vptr,
+            tr_input_now_ms(),
+            wl_fixed_from_double(dx),
+            wl_fixed_from_double(dy));
+        zwlr_virtual_pointer_v1_frame(in->vptr);
+        wl_display_flush(in->display);
+    }
+    pthread_mutex_unlock(&in->lock);
+}
+
 void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down) {
     if (!in || button_index > 4u) {
         return;

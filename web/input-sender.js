@@ -4,6 +4,7 @@ const BIN_MOUSE_UP = 0x03;
 const BIN_WHEEL = 0x04;
 const BIN_KEY_DOWN = 0x05;
 const BIN_KEY_UP = 0x06;
+const BIN_MOUSE_MOVE_REL = 0x07;
 const textEncoder = new TextEncoder();
 const toU16 = (n) => Math.round(Math.max(0, Math.min(1, n)) * 65535);
 
@@ -16,7 +17,10 @@ export function setReliableChannelCloseHandler(handler) {
 
 export function inputSender(channel, mouseChannel) {
   let pendingMove = null;
+  let pendingRelMove = null;
   let pendingWheel = null;
+  let relMoveTimer = 0;
+  let lastRelMoveSentAt = -Infinity;
   let pointerSeq = 0;
   let lastMoveTime = -Infinity;
   let lastDragMoveTime = -Infinity;
@@ -50,6 +54,8 @@ export function inputSender(channel, mouseChannel) {
   const UNREL_SETTLE_JUMP_MS = [4, 12, 28, 70, 160];
   const moveBuf = new ArrayBuffer(10);
   const moveView = new DataView(moveBuf);
+  const relMoveBuf = new ArrayBuffer(14);
+  const relMoveView = new DataView(relMoveBuf);
   const buttonBuf = new ArrayBuffer(11);
   const buttonView = new DataView(buttonBuf);
   const wheelBuf = new ArrayBuffer(15);
@@ -123,6 +129,63 @@ export function inputSender(channel, mouseChannel) {
       return;
     }
     cancelSettle();
+  }
+  function sendRelMoveRaw(target, event) {
+    const mods = (event.modifiers || 0) & 0xff;
+    relMoveView.setUint8(0, BIN_MOUSE_MOVE_REL);
+    relMoveView.setUint8(1, mods);
+    relMoveView.setFloat32(2, event.dx || 0, true);
+    relMoveView.setFloat32(6, event.dy || 0, true);
+    relMoveView.setUint32(10, nextPointerSeq(), true);
+    target.send(relMoveBuf);
+  }
+  function flushRelMove(force = false) {
+    if (!pendingRelMove) return;
+    const target = moveChannel(pendingRelMove);
+    if (target.readyState !== 'open') return;
+    const now = performance.now();
+    const elapsed = now - lastRelMoveSentAt;
+    const interval = 2.0;
+    if (!force && elapsed >= 0 && elapsed < interval) {
+      if (!relMoveTimer) {
+        relMoveTimer = setTimeout(() => {
+          relMoveTimer = 0;
+          flushRelMove(true);
+        }, Math.max(0.5, interval - elapsed));
+      }
+      return;
+    }
+    if (relMoveTimer) {
+      clearTimeout(relMoveTimer);
+      relMoveTimer = 0;
+    }
+    const ev = pendingRelMove;
+    pendingRelMove = null;
+    lastRelMoveSentAt = now;
+    sendRelMoveRaw(target, ev);
+  }
+  function queueRelMove(event) {
+    if (
+      pendingRelMove &&
+      pendingRelMove.buttons === event.buttons &&
+      pendingRelMove.modifiers === event.modifiers
+    ) {
+      pendingRelMove = {
+        ...pendingRelMove,
+        dx: pendingRelMove.dx + event.dx,
+        dy: pendingRelMove.dy + event.dy,
+      };
+    } else {
+      flushRelMove(true);
+      pendingRelMove = { ...event };
+    }
+  }
+  function clearRelMovePending() {
+    pendingRelMove = null;
+    if (relMoveTimer) {
+      clearTimeout(relMoveTimer);
+      relMoveTimer = 0;
+    }
   }
   function sendMoveRaw(target, event) {
     const ux = toU16(event.x);
@@ -244,6 +307,7 @@ export function inputSender(channel, mouseChannel) {
     return dx * dx + dy * dy >= JUMP_BYPASS_U16 * JUMP_BYPASS_U16;
   }
   function flushMove(force = false) {
+    if (pendingMove) flushRelMove(true);
     if (!pendingMove) return;
     const target = moveChannel(pendingMove);
     if (target.readyState !== 'open') return;
@@ -290,6 +354,7 @@ export function inputSender(channel, mouseChannel) {
     if (channel.readyState === 'open') {
       flushWheel();
       flushMove();
+      flushRelMove();
       flushDeferredSettle();
     }
   };
@@ -363,6 +428,7 @@ export function inputSender(channel, mouseChannel) {
   }
   function cancelPending() {
     clearMovePending();
+    clearRelMovePending();
     pendingWheel = null;
     if (wheelPaceTimer) {
       clearTimeout(wheelPaceTimer);
@@ -372,7 +438,18 @@ export function inputSender(channel, mouseChannel) {
   }
   const sender = (event) => {
     if (channel.readyState === 'open') activeSender = sender;
+    if (event.type === 'pointer' && event.action === 'move' && event.relative) {
+      if (channel.readyState !== 'open') return false;
+      const target = moveChannel(event);
+      if (target.readyState !== 'open') return false;
+      if (pendingMove) flushMove(true);
+      if (pendingWheel) flushWheel(true);
+      queueRelMove(event);
+      flushRelMove();
+      return true;
+    }
     if (event.type === 'pointer' && event.action === 'move') {
+      flushRelMove(true);
       const target = moveChannel(event);
       if (target.readyState !== 'open') return false;
       if (pendingWheel) flushWheel(true);
@@ -393,6 +470,7 @@ export function inputSender(channel, mouseChannel) {
       return true;
     }
     if (channel.readyState !== 'open') return false;
+    flushRelMove(true);
     if (event.type === 'wheel') {
       flushMoveReliable();
       if (

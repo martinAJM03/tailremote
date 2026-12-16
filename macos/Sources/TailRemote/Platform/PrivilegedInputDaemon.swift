@@ -60,7 +60,7 @@ final class PrivilegedInputClient: @unchecked Sendable {
         }
     }
 
-    /// Converts binary input frames (0x01-0x06) to legacy JSON payloads with tracked drag, click, and pointer state.
+    /// Converts binary input frames (0x01-0x07) to legacy JSON payloads with tracked drag, click, and pointer state.
     static func binaryFrameToLegacyJSON(
         _ data: Data,
         state: inout LegacySessionState,
@@ -79,6 +79,22 @@ final class PrivilegedInputClient: @unchecked Sendable {
                 "action": "move",
                 "x": nx,
                 "y": ny,
+                "buttons": state.buttons,
+                "modifiers": Int(mods),
+                "seq": Int(seq),
+            ]
+        case .mouseMoveRelative(let mods, let dx, let dy, let seq):
+            let newX = min(max((state.lastPoint?.x ?? 0.5) + Double(dx), 0), 1)
+            let newY = min(max((state.lastPoint?.y ?? 0.5) + Double(dy), 0), 1)
+            state.lastPoint = (newX, newY)
+            obj = [
+                "type": "pointer",
+                "action": "move",
+                "relative": true,
+                "dx": Double(dx),
+                "dy": Double(dy),
+                "x": newX,
+                "y": newY,
                 "buttons": state.buttons,
                 "modifiers": Int(mods),
                 "seq": Int(seq),
