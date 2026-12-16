@@ -19,18 +19,21 @@ VideoPipeline::VideoPipeline(Display display,
                              std::function<void(RECT)> onBoundsChanged,
                              std::function<void()> onFatalStop,
                              std::function<void(bool)> onCursorEmbedded,
-                             std::function<void(const char*)> onCursorShape)
+                             std::function<void(const char*)> onCursorShape,
+                             std::function<void(bool)> onCursorLocked)
     : targetBitrate_(std::max(300000, initialBitrate)) {
     worker_ = std::jthread([this, display, stats = std::move(stats), codec, h264Profile, fitPolicy,
                             onPacket = std::move(onPacket),
                             onBoundsChanged = std::move(onBoundsChanged),
                             onFatalStop = std::move(onFatalStop),
                             onCursorEmbedded = std::move(onCursorEmbedded),
-                            onCursorShape = std::move(onCursorShape)](std::stop_token stop) {
+                            onCursorShape = std::move(onCursorShape),
+                            onCursorLocked = std::move(onCursorLocked)](std::stop_token stop) {
         Display currentDisplay = display;
         int consecutiveErrors = 0;
         int consecutiveDesktopSwitches = 0;
         bool lastCursorEmbedded = false;
+        bool lastCursorLocked = false;
         const char* lastCursorShape = "default";
         constexpr int kMaxConsecutiveErrors = 15;
         const auto epoch = std::chrono::steady_clock::now();
@@ -297,6 +300,11 @@ VideoPipeline::VideoPipeline(Display display,
                         if (shape != lastCursorShape) {
                             lastCursorShape = shape;
                             if (onCursorShape) onCursorShape(shape);
+                        }
+                        const bool locked = desktop->cursorLocked();
+                        if (locked != lastCursorLocked) {
+                            lastCursorLocked = locked;
+                            if (onCursorLocked) onCursorLocked(locked);
                         }
                         if (res == CaptureResult::DesktopSwitch) {
                             return ThreadExit::DesktopSwitch;

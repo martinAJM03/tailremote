@@ -139,7 +139,7 @@ void Session::onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len) 
     if (!data || len == 0) return;
     self->peerEventCount_.fetch_add(1, std::memory_order_relaxed);
     if (data[0] != '{') {
-        if (data[0] >= 0x01 && data[0] <= 0x06) {
+        if (data[0] >= 0x01 && data[0] <= 0x07) {
             self->input_.receiveBinary(data, len);
             return;
         }
@@ -208,6 +208,11 @@ void Session::startVideoLocked(VideoCodec codec, H264Profile h264Profile, Captur
         },
         [this](const char* shape) {
             sendMessage(std::string(R"({"type":"cursor-shape","cursor":")") + shape + R"("})");
+        },
+        [this](bool locked) {
+            input_.setCursorLocked(locked);
+            sendMessage(locked ? R"({"type":"cursor-locked","locked":true})"
+                               : R"({"type":"cursor-locked","locked":false})");
         });
     std::lock_guard lock(videoMutex_);
     video_ = std::move(pipeline);

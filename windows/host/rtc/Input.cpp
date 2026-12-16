@@ -181,6 +181,7 @@ void Input::receiveBinary(const uint8_t* data, size_t len) {
             lastPointerSeq_ = seq;
             hasPointerSeq_ = true;
         }
+        if (cursorLocked_) break;
         mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
             normCoord(static_cast<double>(xRaw) / 65535.0, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
             normCoord(static_cast<double>(yRaw) / 65535.0, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
@@ -200,9 +201,11 @@ void Input::receiveBinary(const uint8_t* data, size_t len) {
                 hasPointerSeq_ = true;
             }
         }
-        mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-            normCoord(static_cast<double>(xRaw) / 65535.0, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
-            normCoord(static_cast<double>(yRaw) / 65535.0, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
+        if (!cursorLocked_) {
+            mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                normCoord(static_cast<double>(xRaw) / 65535.0, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
+                normCoord(static_cast<double>(yRaw) / 65535.0, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
+        }
         mouseButton(button, tag == 0x02);
         break;
     }
@@ -214,7 +217,7 @@ void Input::receiveBinary(const uint8_t* data, size_t len) {
         const float dxRaw = readLEFloat(data + 7);
         const float dyRaw = readLEFloat(data + 11);
         if (!std::isfinite(dxRaw) || !std::isfinite(dyRaw)) return;
-        if (flags & 0x02u) {
+        if ((flags & 0x02u) && !cursorLocked_) {
             mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
                 normCoord(static_cast<double>(xRaw) / 65535.0, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
                 normCoord(static_cast<double>(yRaw) / 65535.0, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
@@ -223,6 +226,24 @@ void Input::receiveBinary(const uint8_t* data, size_t len) {
         const auto dx = LONG(std::clamp(static_cast<double>(dxRaw), -2000., 2000.));
         if (dy) mouse(MOUSEEVENTF_WHEEL, 0, 0, dy);
         if (dx) mouse(MOUSEEVENTF_HWHEEL, 0, 0, dx);
+        break;
+    }
+    case 0x07: { // mousemove_relative: type(u8=7), mods(u8), dx(f32), dy(f32), seq(u32)
+        if (len != 14) return;
+        const float dxNorm = readLEFloat(data + 2);
+        const float dyNorm = readLEFloat(data + 6);
+        if (!std::isfinite(dxNorm) || !std::isfinite(dyNorm)) return;
+        const uint32_t seq = readLE32(data + 10);
+        if (seq != 0) {
+            if (hasPointerSeq_ && static_cast<int32_t>(seq - lastPointerSeq_) <= 0) return;
+            lastPointerSeq_ = seq;
+            hasPointerSeq_ = true;
+        }
+        const double width = std::max(1.0, static_cast<double>(bounds_.right - bounds_.left));
+        const double height = std::max(1.0, static_cast<double>(bounds_.bottom - bounds_.top));
+        const auto dx = LONG(std::clamp(static_cast<double>(dxNorm) * width, -4000., 4000.));
+        const auto dy = LONG(std::clamp(static_cast<double>(dyNorm) * height, -4000., 4000.));
+        if (dx || dy) mouse(MOUSEEVENTF_MOVE, dx, dy);
         break;
     }
     case 0x05:   // keydown: type(u8=5), mods(u8), repeat(u8), codeLen(u8), utf8(code)
@@ -285,9 +306,11 @@ void Input::receive(std::string_view message) {
             const double pixel = lo + std::clamp(v.num(), 0., 1.) * (hi - lo - 1);
             return LONG(std::clamp((pixel - GetSystemMetrics(origin)) * 65535. / std::max(1, GetSystemMetrics(extent)-1), 0., 65535.));
         };
-        mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-            coord(xv, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
-            coord(yv, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
+        if (!cursorLocked_) {
+            mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                coord(xv, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
+                coord(yv, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
+        }
         if (type == "wheel") {
             auto dy = LONG(std::clamp(-e.num("dy", 0.), -2000., 2000.));
             auto dx = LONG(std::clamp(e.num("dx", 0.), -2000., 2000.));
@@ -297,6 +320,10 @@ void Input::receive(std::string_view message) {
             mouseButton(static_cast<uint8_t>(button), action == "down");
         }
     }
+}
+void Input::setCursorLocked(bool locked) {
+    std::lock_guard lock(mutex_);
+    cursorLocked_ = locked;
 }
 void Input::release() {
     std::lock_guard lock(mutex_);
@@ -311,5 +338,6 @@ void Input::release() {
         if (buttons_ & (1u << btn)) mouse(upFlags[btn], 0, 0, buttonData[btn]);
     }
     buttons_ = 0;
+    cursorLocked_ = false;
 }
 }

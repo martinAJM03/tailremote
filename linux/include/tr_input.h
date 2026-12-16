@@ -44,6 +44,7 @@ void tr_input_destroy(tr_input_t *in);
 
 /* Mouse & keyboard injection over Wayland virtual pointer/keyboard protocols (zero-root). */
 void tr_input_mouse_move(tr_input_t *in, double norm_x, double norm_y);
+void tr_input_mouse_move_relative(tr_input_t *in, double dx, double dy);
 void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down);
 void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy);
 void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods);

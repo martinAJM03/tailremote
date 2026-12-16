@@ -14,6 +14,7 @@ public:
     void setBounds(RECT bounds) { std::lock_guard lock(mutex_); bounds_ = bounds; }
     void receive(std::string_view message);
     void receiveBinary(const uint8_t* data, size_t len);
+    void setCursorLocked(bool locked);
     void release();
 private:
     void sendInputs(UINT count, INPUT* events);
@@ -30,5 +31,6 @@ private:
     uint8_t buttons_ = 0;
     uint32_t lastPointerSeq_ = 0;
     bool hasPointerSeq_ = false;
+    bool cursorLocked_ = false;
 };
 }

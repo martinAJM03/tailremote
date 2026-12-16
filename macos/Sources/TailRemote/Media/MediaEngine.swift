@@ -369,6 +369,7 @@ private final class ActiveSession {
     private var lastSwitchTask: Task<Void, Never>?
     private var cursorTask: Task<Void, Never>?
     private var lastCursorShape: String = "default"
+    private var lastCursorLocked = false
 
     init(transport: any MediaTransportSession, capture: MediaCapture, displayID: CGDirectDisplayID, viewer: TSAccess.Node?, direct: Bool) {
         self.transport = transport
@@ -538,7 +539,7 @@ private final class ActiveSession {
         }
         transport.onDataChannelMessage = { [weak self] data in
             guard let self, !self.closed else { return }
-            if let first = data.first, first >= 0x01 && first <= 0x06 {
+            if let first = data.first, first >= 0x01 && first <= 0x07 {
                 self.controls.handle(data)
             } else if data == Self.pictureReady {
                 self.capture.viewerHasPicture()
@@ -591,6 +592,11 @@ private final class ActiveSession {
                 if shape != self.lastCursorShape {
                     self.lastCursorShape = shape
                     self.sendMessage("{\"type\":\"cursor-shape\",\"cursor\":\"\(shape)\"}")
+                }
+                let locked = MediaEngine.currentCursorLocked(displayID: self.displayID)
+                if locked != self.lastCursorLocked {
+                    self.lastCursorLocked = locked
+                    self.sendMessage("{\"type\":\"cursor-locked\",\"locked\":\(locked ? "true" : "false")}")
                 }
                 try? await Task.sleep(for: .milliseconds(75))
             }

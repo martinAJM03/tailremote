@@ -284,6 +284,7 @@ export function initSession({
     clearFirstFrameWatchdog(session, false);
     session.sendInput?.cancelPending?.();
     if (session === current) {
+      getInput().setCursorLocked?.(false);
       getInput().releaseAll();
       getTransfer?.()?.resetSession?.();
     }
@@ -389,6 +390,7 @@ export function initSession({
         ++version;
         current = null;
         session.sendInput?.cancelPending?.();
+        getInput().setCursorLocked?.(false);
         getInput().releaseAll();
         getTransfer?.()?.resetSession?.();
         session.pc.close();
@@ -418,10 +420,21 @@ export function initSession({
               return;
             }
             if (msg?.type === 'cursor-shape' && current === session && typeof msg.cursor === 'string') {
+              if (msg.cursor === 'none') {
+                stage.classList.add('cursor-hidden');
+                stage.style.cursor = 'none';
+                setTouchCursorShape('none');
+                return;
+              }
+              stage.classList.remove('cursor-hidden');
               const valid = ALLOWED_CURSOR_SHAPES.has(msg.cursor);
               const nextCursor = valid ? msg.cursor : 'default';
               stage.style.cursor = valid ? msg.cursor : '';
               setTouchCursorShape(nextCursor);
+              return;
+            }
+            if ((msg?.type === 'cursor-locked' || msg?.type === 'cursor-lock') && current === session) {
+              getInput().setCursorLocked?.(Boolean(msg.locked ?? msg.lock));
               return;
             }
             await getTransfer().handleRemoteMessage(msg);

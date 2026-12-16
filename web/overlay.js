@@ -538,9 +538,11 @@ export function initOverlay({
 
   setTouchCursorShape = (shape) => {
     if (!touchCursor) return;
-    const key = TOUCH_CURSORS[shape] ? shape : 'default';
+    const key = shape === 'none' ? 'none' : TOUCH_CURSORS[shape] ? shape : 'default';
     if (key === activeTouchCursorShape) return;
     activeTouchCursorShape = key;
+    touchCursor.classList?.toggle?.('cursor-hidden', key === 'none');
+    if (key === 'none') return;
     const spec = TOUCH_CURSORS[key];
     const svg = touchCursor.querySelector('svg');
     if (!svg) return;
@@ -550,7 +552,7 @@ export function initOverlay({
   };
 
   resetRemoteCursor = () => {
-    stage.classList.remove('cursor-embedded');
+    stage.classList.remove('cursor-embedded', 'cursor-hidden', 'cursor-locked');
     stage.style.cursor = '';
     setTouchCursorShape('default');
   };

@@ -4,6 +4,9 @@
 #include "GraphicsCapture.h"
 #include "WgcTrayBridge.h"
 
+#include <cwchar>
+#include <cstring>
+
 namespace tv {
 namespace {
 const char* querySystemCursorShape() {
@@ -24,11 +27,40 @@ const char* querySystemCursorShape() {
     };
     CURSORINFO ci{sizeof(ci)};
     if (!GetCursorInfo(&ci) || !(ci.flags & CURSOR_SHOWING) || !ci.hCursor)
-        return "default";
+        return "none";
     for (const auto& e : kCursors) {
         if (ci.hCursor == e.handle) return e.css;
     }
     return "default";
+}
+
+bool querySystemCursorLocked(const RECT& displayBounds, bool hidden) {
+    RECT clip{};
+    if (GetClipCursor(&clip)) {
+        const int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        const int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        const int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        const int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if (vw > 0 && vh > 0 &&
+            (clip.left > vx || clip.top > vy ||
+             clip.right < vx + vw || clip.bottom < vy + vh)) {
+            return true;
+        }
+    }
+    if (!hidden) return false;
+    HWND foreground = GetForegroundWindow();
+    if (!foreground) return false;
+    wchar_t className[64]{};
+    if (GetClassNameW(foreground, className, 64) &&
+        (std::wcscmp(className, L"Progman") == 0 ||
+         std::wcscmp(className, L"WorkerW") == 0 ||
+         std::wcscmp(className, L"Shell_TrayWnd") == 0)) {
+        return false;
+    }
+    RECT windowRect{};
+    if (!GetWindowRect(foreground, &windowRect)) return false;
+    return windowRect.left <= displayBounds.left && windowRect.top <= displayBounds.top &&
+           windowRect.right >= displayBounds.right && windowRect.bottom >= displayBounds.bottom;
 }
 } // namespace
 
@@ -83,6 +115,7 @@ void Desktop::resetCachedCaptureState() {
 
 CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::string* err) {
     cursorShape_ = querySystemCursorShape();
+    cursorLocked_ = querySystemCursorLocked(bounds_, std::strcmp(cursorShape_, "none") == 0);
     if (softwareGdiFallback_) {
         return captureSoftwareGdi(timeout, showCursor, err);
     }

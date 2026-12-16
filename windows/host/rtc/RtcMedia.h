@@ -41,7 +41,8 @@ public:
                   std::function<void(RECT)> onBoundsChanged = {},
                   std::function<void()> onFatalStop = {},
                   std::function<void(bool)> onCursorEmbedded = {},
-                  std::function<void(const char*)> onCursorShape = {});
+                  std::function<void(const char*)> onCursorShape = {},
+                  std::function<void(bool)> onCursorLocked = {});
     ~VideoPipeline();
 
     void setTargetBitrate(int bps);
